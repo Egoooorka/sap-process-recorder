@@ -51,7 +51,7 @@ async function open(id) {
     onclick: async () => {
       exportBtn.disabled = true; exportBtn.textContent = 'Building…';
       try {
-        const { blob, filename } = await buildExport(id, { drawFrames: !!$('hl')?.checked });
+        const { blob, filename } = await buildExport(id, { drawFrames: $('hl')?.checked !== false });
         const a = el('a', { href: URL.createObjectURL(blob), download: filename });
         document.body.append(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -72,7 +72,7 @@ async function open(id) {
     el('h1', { textContent: session.name }),
     el('div', { className: 'sub', textContent:
       `${new Date(session.startedAt).toLocaleString()} · ${session.endedAt ? fmtClock(session.endedAt - session.startedAt) : 'in progress'} · ${session.status}${session.stopReason && session.stopReason !== 'user' ? ` (${session.stopReason})` : ''} · ${session.startUrl}` }),
-    el('div', { className: 'actions' }, exportBtn, delBtn, el('label', { className: 'row', style: 'margin:0;font-weight:400' }, el('input', { type: 'checkbox', id: 'hl' }), 'Burn highlight frames into screenshots'),
+    el('div', { className: 'actions' }, exportBtn, delBtn, el('label', { className: 'row', style: 'margin:0;font-weight:400' }, el('input', { type: 'checkbox', id: 'hl', checked: true }), 'Burn highlight frames into screenshots'),
       el('span', { className: 'sub', textContent: 'Review below: delete any event or screenshot you do not want exported.' })));
 
   const chunks = await DB.listAudio(id);

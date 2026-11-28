@@ -47,9 +47,12 @@ async function annotate(blob, items) {
   return c.convertToBlob({ type: 'image/png' });
 }
 
-// drawFrames=false (default): screenshots stay clean and `highlights` in events.json carries the pixel boxes,
-// so a downstream processor can decide what to draw. drawFrames=true also burns the frames into the PNGs.
-export async function buildExport(sessionId, { drawFrames = false } = {}) {
+// Export contract (the guide-factory processor relies on it):
+//   screenshots/step-NNN.png            frames burned in when drawFrames (default) – for human readers
+//   screenshots/original/step-NNN.png   clean copy of every image that got a frame – for processors
+//   events.json -> highlights           pixel boxes (always written, also with drawFrames=false)
+// drawFrames=false: no burning, no original/ folder; screenshots/ is clean and highlights still carries the boxes.
+export async function buildExport(sessionId, { drawFrames = true } = {}) {
   const session = await DB.getSession(sessionId);
   if (!session) throw new Error('Session not found');
   const events = (await DB.listEvents(sessionId)).sort((a, b) => a.t - b.t || a.seq - b.seq);
@@ -193,6 +196,16 @@ export async function buildExport(sessionId, { drawFrames = false } = {}) {
       backend: run.raw.backend, model: run.raw.model, task: run.raw.task,
       language: run.raw.language_detected || run.raw.language_requested,
       normalized: !!run.normalized, syncOffsetMs: settings.asrSyncOffsetMs || 0,
+    },
+    screenshotFormat: {
+      framesBurnedIn: drawFrames,
+      cleanOriginals: drawFrames ? 'screenshots/original/ (only images that got a frame; other images are already clean)' : 'screenshots/ (all images are clean)',
+      boxes: 'events.json -> highlights.before/after = {x,y,w,h,click,step,imageWidth,imageHeight,drawn} in pixels of that PNG; null = no trustworthy box',
+      rules: [
+        'Draw a frame only where the box is not null.',
+        'An image shared by several quick actions carries the boxes of all of them; step = number in the file name.',
+        'Boxes on "after" images were re-measured after the UI settled; a missing box means the element is gone.',
+      ],
     },
     counts: {
       events: events.length,
