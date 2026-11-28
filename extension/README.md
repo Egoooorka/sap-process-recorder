@@ -39,7 +39,7 @@ shows how long after the session start the microphone began.
 
 ## What is captured
 
-- Element geometry: every action event has `rect` (x, y, w, h in viewport CSS px; `exact:false` for cross-origin iframes) and clicks have `point`. `events.json → highlights.before/after` holds the same box converted to pixels of each screenshot (`x,y,w,h,imageWidth,imageHeight,click`), used to draw the highlight frames at export (checkbox "Draw highlight frames" on the review page; frames go on the `before` image, or on `after` when there is no `before`; skipped for cross-origin iframes). Use `before` for exactness; `after` is valid only if the layout did not shift.
+- Element geometry: every action event stores `rect` (viewport CSS px incl. the viewport size, so the scale is right on retina and after zoom changes) and clicks store `point`; after the UI settles the element is measured again as `rectAfter` (`null` = it is gone). At export a red frame, click dot and step number are drawn: on the `before` image, or on the `after` image only when the element is still visible there. Frames are skipped when the element vanished, covers most of the screen, is tiny/off-screen or sits in a cross-origin iframe. `events.json → highlights` lists the boxes actually drawn; untouched images are in `screenshots/original/`. Recordings made before `rectAfter` existed get no frames on `after` images.
 
 - Clicks on buttons, links, menu items, tabs, list items/tiles, table rows, options (incl. UI5 `sap.m` / `sap.ui.table` markup).
 - Field changes (`input`, `select`, checkbox/radio), with label from `aria-label(ledby)`, `<label>`, placeholder, title or text.

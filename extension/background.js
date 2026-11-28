@@ -303,7 +303,9 @@ async function handle(msg, sender) {
       const seqs = [...msg.seqs].sort((a, b) => a - b);
       const last = seqs.pop();
       const sid = S.sessionId;
-      for (const s of seqs) await DB.updateEvent(sid, s, (e) => { (e.shots ||= {}).refSeq = last; });
+      const rects = msg.rects || {};
+      for (const s of seqs) await DB.updateEvent(sid, s, (e) => { (e.shots ||= {}).refSeq = last; e.rectAfter = rects[s] ?? null; });
+      await DB.updateEvent(sid, last, (e) => { e.rectAfter = rects[last] ?? null; });
       queueShot({ seq: last, slot: 'after' });
       return { ok: true };
     }

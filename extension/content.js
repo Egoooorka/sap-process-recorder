@@ -16,6 +16,7 @@
   let beforeToken = null;
   let helloP = Promise.resolve();
   const pending = new Set();
+  const pendingEls = new Map(); // event seq -> element, re-measured once the UI settles
   const openDialogs = new Map();
   const seenToasts = new WeakSet();
 
@@ -104,7 +105,11 @@
       }
     } catch { exact = false; }
     const rd = (n) => Math.round(n * 10) / 10;
-    return { ox, oy, rect: { x: rd(r.left + ox), y: rd(r.top + oy), w: rd(r.width), h: rd(r.height), exact } };
+    // vw/vh: size of the top-level viewport right now. The exporter divides the PNG size by it, so the
+    // scale stays right even if the browser zoom changed during the recording.
+    let vw = window.innerWidth, vh = window.innerHeight;
+    try { vw = window.top.innerWidth; vh = window.top.innerHeight; } catch { exact = false; }
+    return { ox, oy, rect: { x: rd(r.left + ox), y: rd(r.top + oy), w: rd(r.width), h: rd(r.height), exact, vw, vh } };
   }
 
   function describe(el) {
@@ -180,18 +185,30 @@
     waiting = false;
     const seqs = [...pending];
     pending.clear();
-    if (seqs.length) send({ type: 'stable', seqs });
+    // Re-measure each acted-on element now that the UI has settled. null = it is gone (dialog closed, page
+    // changed), so the exporter never draws a frame over empty space on the "after" screenshot.
+    const rects = {};
+    for (const s of seqs) {
+      const el = pendingEls.get(s);
+      pendingEls.delete(s);
+      rects[s] = el && el.isConnected && visible(el) ? geometry(el).rect : null;
+    }
+    if (seqs.length) send({ type: 'stable', seqs, rects });
   }
 
   // ---- event emission ----------------------------------------------------------------------
-  async function emit(ev, { shot = true, token = null } = {}) {
+  async function emit(ev, { shot = true, token = null, el = null } = {}) {
     if (!active) return;
     ev.t = Date.now();
     ev.url = location.href;
     if (!isTop) ev.frame = true;
     lastActivity = ev.t;
     const r = await send({ type: 'ev', ev, beforeToken: token });
-    if (r?.seq && shot && cfg.shotMode !== 'manual') { pending.add(r.seq); settle(); }
+    if (r?.seq && shot && cfg.shotMode !== 'manual') {
+      pending.add(r.seq);
+      if (el) pendingEls.set(r.seq, el);
+      settle();
+    }
   }
 
   const realTarget = (e) => {
@@ -226,7 +243,7 @@
       beforeToken = null;
       const g = geometry(t);
       const point = { x: Math.round(e.clientX + g.ox), y: Math.round(e.clientY + g.oy) };
-      emit({ type: 'click', ...describe(t), point }, { token: bt });
+      emit({ type: 'click', ...describe(t), point }, { token: bt, el: t });
     }, true);
 
     document.addEventListener('change', (e) => {
@@ -237,12 +254,12 @@
       const masked = sensitive(el, d.label);
       const allow = cfg.captureValues && !masked;
       if (el.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(el.type)) {
-        emit({ type: 'toggle', ...d, checked: el.checked });
+        emit({ type: 'toggle', ...d, checked: el.checked }, { el });
       } else if (el.tagName === 'SELECT') {
         const opt = el.selectedOptions?.[0];
-        emit({ type: 'select', ...d, masked, value: allow && opt ? cut(opt.textContent, 200) : null });
+        emit({ type: 'select', ...d, masked, value: allow && opt ? cut(opt.textContent, 200) : null }, { el });
       } else {
-        emit({ type: 'input', ...d, masked, value: allow ? cut(el.value, 200) : null });
+        emit({ type: 'input', ...d, masked, value: allow ? cut(el.value, 200) : null }, { el });
       }
     }, true);
 

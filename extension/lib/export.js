@@ -5,13 +5,13 @@ import { getSettings } from './settings.js';
 import { alignSegments } from './align.js';
 import { pickRun } from './transcribe-run.js';
 import { buildTranscriptJson, toSrt, toTxt } from './transcript.js';
+import { boxFor, plan as planFrames } from './highlight.js';
 
 const slug = (s) => (s || 'process').replace(/[^\w\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'process';
 const pad = (n) => String(n).padStart(2, '0');
 
-// Draws a red frame around the element, a dot at the click point and the step number.
-async function annotate(blob, h, step) {
-  if (!(h.w > 0 && h.h > 0) || h.x > h.imageWidth || h.y > h.imageHeight || h.x + h.w < 0 || h.y + h.h < 0) return null;
+// Draws a red frame (+ click dot + step number) for every action planned on this image.
+async function annotate(blob, items) {
   const bmp = await createImageBitmap(blob);
   const c = new OffscreenCanvas(bmp.width, bmp.height);
   const g = c.getContext('2d');
@@ -19,29 +19,31 @@ async function annotate(blob, h, step) {
   bmp.close();
   const lw = Math.max(3, Math.round(c.width / 450));
   const color = '#e5173f';
-  g.shadowColor = 'rgba(0,0,0,.35)';
-  g.shadowBlur = lw * 2;
-  g.lineWidth = lw;
-  g.strokeStyle = color;
-  g.strokeRect(h.x - lw, h.y - lw, h.w + 2 * lw, h.h + 2 * lw);
-  if (h.click) {
-    g.fillStyle = 'rgba(229,23,63,.85)';
+  for (const { box, label } of items) {
+    g.shadowColor = 'rgba(0,0,0,.35)';
+    g.shadowBlur = lw * 2;
+    g.lineWidth = lw;
+    g.strokeStyle = color;
+    g.strokeRect(box.x - lw, box.y - lw, box.w + 2 * lw, box.h + 2 * lw);
+    if (box.click) {
+      g.fillStyle = 'rgba(229,23,63,.85)';
+      g.beginPath();
+      g.arc(box.click.x, box.click.y, lw * 2.5, 0, Math.PI * 2);
+      g.fill();
+    }
+    const r = lw * 4.5;
+    const bx = Math.max(r, box.x - lw), by = Math.max(r, box.y - lw);
+    g.shadowBlur = 0;
+    g.fillStyle = color;
     g.beginPath();
-    g.arc(h.click.x, h.click.y, lw * 2.5, 0, Math.PI * 2);
+    g.arc(bx, by, r, 0, Math.PI * 2);
     g.fill();
+    g.fillStyle = '#fff';
+    g.font = `bold ${Math.round(r * (String(label).length > 2 ? 0.95 : 1.2))}px system-ui, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(String(label), bx, by + 1);
   }
-  const r = lw * 4.5;
-  const bx = Math.max(r, h.x - lw), by = Math.max(r, h.y - lw);
-  g.shadowBlur = 0;
-  g.fillStyle = color;
-  g.beginPath();
-  g.arc(bx, by, r, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = '#fff';
-  g.font = `bold ${Math.round(r * 1.2)}px system-ui, sans-serif`;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText(String(step), bx, by + 1);
   return c.convertToBlob({ type: 'image/png' });
 }
 
@@ -68,39 +70,28 @@ export async function buildExport(sessionId, { highlight = true } = {}) {
       after: after && { id: after, path: `screenshots/step-${n}.png` },
     });
   }
-  const scaleOf = new Map(); // shot id -> {sx, sy, width, height}
-
-  // Element box / click point converted to pixels of a given screenshot (for drawing highlight frames).
-  const highlightFor = (e, shotRef) => {
-    const sc = shotRef && scaleOf.get(shotRef.id);
-    if (!sc || !e.rect) return null;
-    const r2 = (n) => Math.round(n);
-    const out = {
-      x: r2(e.rect.x * sc.sx), y: r2(e.rect.y * sc.sy), w: r2(e.rect.w * sc.sx), h: r2(e.rect.h * sc.sy),
-      imageWidth: sc.width, imageHeight: sc.height, exact: e.rect.exact,
-    };
-    if (e.point) out.click = { x: r2(e.point.x * sc.sx), y: r2(e.point.y * sc.sy) };
-    return out;
-  };
-
-  const bySeq = new Map(events.map((e) => [e.seq, e]));
+  // Which actions get a frame on which image (own "before" image, or the shared/own "after" image).
+  const frames = planFrames(events, paths);
+  const stepOf = new Map([...paths].map(([seq, p]) => [seq, p.step]));
+  const boxesOf = new Map(); // `${seq}:${slot}` -> pixel box actually drawn (written to events.json)
+  const done = new Set();
   for (const [seq, p] of paths) {
-    const e = bySeq.get(seq);
     for (const k of ['before', 'after']) {
-      if (!p[k]) continue;
+      if (!p[k] || done.has(p[k].id)) continue;
+      done.add(p[k].id);
       const shot = await DB.getShot(p[k].id);
       if (!shot) continue;
-      if (shot.width && shot.viewport?.w) {
-        scaleOf.set(p[k].id, { sx: shot.width / shot.viewport.w, sy: shot.height / shot.viewport.h, width: shot.width, height: shot.height });
+      const img = { width: shot.width, height: shot.height, viewportW: shot.viewport?.w, viewportH: shot.viewport?.h };
+      const items = [];
+      for (const { e, slot } of highlight ? frames.get(p[k].id) || [] : []) {
+        const box = boxFor(e, slot, img);
+        if (!box) continue;
+        boxesOf.set(`${e.seq}:${slot}`, box);
+        items.push({ box, label: stepOf.get(e.seq) ?? stepOf.get(e.shots?.refSeq) ?? '' });
       }
-      // Frame the element on the "before" image; on the "after" image only when there is no "before"
-      // (the element may have moved or vanished after the action).
-      const h = highlight && (k === 'before' || !p.before) ? highlightFor(e, p[k]) : null;
-      const annotated = h && h.exact !== false ? await annotate(shot.blob, h, p.step) : null;
-      if (annotated) {
-        await zip.add(p[k].path, annotated);
+      if (items.length) {
+        await zip.add(p[k].path, await annotate(shot.blob, items));
         await zip.add(p[k].path.replace('screenshots/', 'screenshots/original/'), shot.blob);
-        p[k].highlighted = true;
       } else {
         await zip.add(p[k].path, shot.blob);
       }
@@ -139,11 +130,8 @@ export async function buildExport(sessionId, { highlight = true } = {}) {
       action: describeEvent(e),
       step: s.step,
       screenshots: { before: s.before, after: s.after },
-      // pixel boxes per screenshot; "after" is only valid if the layout did not shift after the action
-      highlights: {
-        before: highlightFor(e, paths.get(e.seq)?.before),
-        after: highlightFor(e, paths.get(e.seq)?.after),
-      },
+      // pixel box of the framed element, only present where a frame was really drawn
+      highlights: { before: boxesOf.get(`${e.seq}:before`) ?? null, after: boxesOf.get(`${e.seq}:after`) ?? null },
       screenshotNote: shots?.afterSkipped || shots?.beforeSkipped || undefined,
       speech: aligned?.events.get(e.seq)?.map((l) => ({
         segmentId: l.segmentId, relation: l.relation, deltaMs: l.deltaMs,
