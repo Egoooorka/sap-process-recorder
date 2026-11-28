@@ -29,8 +29,8 @@ No dependencies, no build step, no network access, no telemetry.
 events.json        structured events (time, offsetMs, audioOffsetMs, type, label, role, selector, value, url, screenshots)
 timeline.md        human-readable step list with embedded screenshots
 narration.webm     microphone audio (only if enabled)
-screenshots/step-001.png, step-001-before.png, ...   (red frame + click dot + step number drawn on the clicked element)
-screenshots/original/...   untouched copies of every image that got a frame
+screenshots/step-001.png, step-001-before.png, ...   (clean; element boxes are in events.json -> highlights)
+screenshots/original/...   only if "Burn highlight frames" was ticked: untouched copies of the images that got frames
 session.json       metadata: tab/window, start/end, audio start offset, options, masking config
 ```
 
@@ -39,7 +39,7 @@ shows how long after the session start the microphone began.
 
 ## What is captured
 
-- Element geometry: every action event stores `rect` (viewport CSS px incl. the viewport size, so the scale is right on retina and after zoom changes) and clicks store `point`; after the UI settles the element is measured again as `rectAfter` (`null` = it is gone). At export a red frame, click dot and step number are drawn: on the `before` image, or on the `after` image only when the element is still visible there. Frames are skipped when the element vanished, covers most of the screen, is tiny/off-screen or sits in a cross-origin iframe. `events.json → highlights` lists the boxes actually drawn; untouched images are in `screenshots/original/`. Recordings made before `rectAfter` existed get no frames on `after` images.
+- Element geometry: every action event stores `rect` (viewport CSS px incl. the viewport size, so the scale is right on retina and after zoom changes) and clicks store `point`; after the UI settles the element is measured again as `rectAfter` (`null` = it is gone). `events.json → highlights.before/after` holds the box in pixels of that screenshot (`x,y,w,h,click,step,imageWidth,imageHeight`), or `null` when no trustworthy box exists (element vanished, covers most of the screen, tiny/off-screen, cross-origin iframe, recording made before `rectAfter` existed). **Screenshots are exported clean** so a downstream processor decides what to draw; tick *Burn highlight frames into screenshots* on the review page to also get PNGs with frames (originals then go to `screenshots/original/`).
 
 - Clicks on buttons, links, menu items, tabs, list items/tiles, table rows, options (incl. UI5 `sap.m` / `sap.ui.table` markup).
 - Field changes (`input`, `select`, checkbox/radio), with label from `aria-label(ledby)`, `<label>`, placeholder, title or text.

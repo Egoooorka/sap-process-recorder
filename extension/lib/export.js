@@ -47,7 +47,9 @@ async function annotate(blob, items) {
   return c.convertToBlob({ type: 'image/png' });
 }
 
-export async function buildExport(sessionId, { highlight = true } = {}) {
+// drawFrames=false (default): screenshots stay clean and `highlights` in events.json carries the pixel boxes,
+// so a downstream processor can decide what to draw. drawFrames=true also burns the frames into the PNGs.
+export async function buildExport(sessionId, { drawFrames = false } = {}) {
   const session = await DB.getSession(sessionId);
   if (!session) throw new Error('Session not found');
   const events = (await DB.listEvents(sessionId)).sort((a, b) => a.t - b.t || a.seq - b.seq);
@@ -83,13 +85,14 @@ export async function buildExport(sessionId, { highlight = true } = {}) {
       if (!shot) continue;
       const img = { width: shot.width, height: shot.height, viewportW: shot.viewport?.w, viewportH: shot.viewport?.h };
       const items = [];
-      for (const { e, slot } of highlight ? frames.get(p[k].id) || [] : []) {
+      for (const { e, slot } of frames.get(p[k].id) || []) {
         const box = boxFor(e, slot, img);
         if (!box) continue;
-        boxesOf.set(`${e.seq}:${slot}`, box);
-        items.push({ box, label: stepOf.get(e.seq) ?? stepOf.get(e.shots?.refSeq) ?? '' });
+        const label = stepOf.get(e.seq) ?? stepOf.get(e.shots?.refSeq) ?? '';
+        boxesOf.set(`${e.seq}:${slot}`, { ...box, step: label, drawn: drawFrames });
+        items.push({ box, label });
       }
-      if (items.length) {
+      if (drawFrames && items.length) {
         await zip.add(p[k].path, await annotate(shot.blob, items));
         await zip.add(p[k].path.replace('screenshots/', 'screenshots/original/'), shot.blob);
       } else {
@@ -130,7 +133,7 @@ export async function buildExport(sessionId, { highlight = true } = {}) {
       action: describeEvent(e),
       step: s.step,
       screenshots: { before: s.before, after: s.after },
-      // pixel box of the framed element, only present where a frame was really drawn
+      // pixel box of the acted-on element on that image (null = no trustworthy box); `drawn` tells if burned into the PNG
       highlights: { before: boxesOf.get(`${e.seq}:before`) ?? null, after: boxesOf.get(`${e.seq}:after`) ?? null },
       screenshotNote: shots?.afterSkipped || shots?.beforeSkipped || undefined,
       speech: aligned?.events.get(e.seq)?.map((l) => ({
